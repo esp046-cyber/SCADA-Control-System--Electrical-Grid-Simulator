@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SCADA Control System - Electrical Grid Simulator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    
+    <!-- EARLY LOADING PROTECTION -->
+    <script>
+        // Kill loading overlay ASAP - highest priority
+        document.addEventListener('DOMContentLoaded', function() {
+            setTimeout(function() {
+                const overlay = document.getElementById('loading-overlay');
+                if (overlay) {
+                    overlay.style.display = 'none';
+                    console.log('Early protection: Overlay hidden');
+                }
+            }, 500);
+        });
+        
+        // Backup: if DOMContentLoaded hasn't fired yet, use window load
+        window.addEventListener('load', function() {
+            setTimeout(function() {
+                const overlay = document.getElementById('loading-overlay');
+                if (overlay) {
+                    overlay.style.display = 'none';
+                    console.log('Backup protection: Overlay hidden');
+                }
+                if (!window.scada) {
+                    window.scada = new SimpleSCADA();
+                }
+            }, 500);
+        });
+    </script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    
+    <!-- IMMEDIATE LOADING PROTECTION - runs as soon as script loads -->
+    <script>
+        // Run immediately when this script executes
+        (function() {
+            var overlay = document.getElementById('loading-overlay');
+            if (overlay) {
+                // Set an absolute timeout to hide overlay
+                setTimeout(function() {
+                    overlay.style.display = 'none';
+                    overlay.remove();
+                    console.log('IMMEDIATE: Overlay removed');
+                    if (!window.scada) {
+                        window.scada = { basicMode: true };
+                    }
+                }, 2000); // Absolute maximum 2 seconds
+            }
+        })();
+    </script>
+    
+    <!-- Wait for external scripts to load -->
+    <script>
+        window.addEventListener('load', function() {
+            console.log('All external scripts loaded');
+            console.log('Three.js loaded:', typeof THREE !== 'undefined');
+            console.log('Chart.js loaded:', typeof Chart !== 'undefined');
+            console.log('Lucide loaded:', typeof lucide !== 'undefined');
+        });
+    </script>
+</head>
+<body>
+    <!-- Main Header -->
+    <header class="header">
+        <div class="header-content">
+            <div class="logo-section">
+                <i data-lucide="activity" class="logo-icon"></i>
+                <h1 class="logo-text">SCADA Control System</h1>
+                <span class="version-tag">v2.1.4</span>
+            </div>
+            <div class="header-controls">
+                <div class="system-status">
+                    <span class="status-indicator status-normal"></span>
+                    <span class="status-text">System Online</span>
+                </div>
+                <div class="current-time" id="current-time"></div>
+                <button class="control-btn">
+                    <i data-lucide="power"></i>
+                    Emergency Stop
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard -->
+    <main class="dashboard">
+        <!-- 3D Visualization Panel -->
+        <section class="panel panel-3d-view">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="box"></i>
+                    3D System Overview
+                </h2>
+                <div class="panel-controls">
+                    <button class="control-btn" onclick="resetCamera()">
+                        <i data-lucide="rotate-cw"></i>
+                        Reset View
+                    </button>
+                    <button class="control-btn" onclick="toggleWireframe()">
+                        <i data-lucide="grid"></i>
+                        Wireframe
+                    </button>
+                </div>
+            </div>
+            <div class="panel-content">
+                <div id="3d-canvas-container" class="canvas-container"></div>
+                <div class="camera-info">
+                    <span>Camera: <span id="camera-coords">X: 0, Y: 0, Z: 0</span></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- System Status Panel -->
+        <section class="panel panel-status">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="gauge"></i>
+                    System Status
+                </h2>
+            </div>
+            <div class="panel-content">
+                <div class="data-grid">
+                    <div class="data-item">
+                        <div class="data-label">Total Power</div>
+                        <div class="data-value">
+                            <span class="value-number" id="total-power">2,847.3</span>
+                            <span class="value-unit">MW</span>
+                        </div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">System Frequency</div>
+                        <div class="data-value">
+                            <span class="value-number" id="system-frequency">60.00</span>
+                            <span class="value-unit">Hz</span>
+                        </div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Grid Voltage</div>
+                        <div class="data-value">
+                            <span class="value-number" id="grid-voltage">345.0</span>
+                            <span class="value-unit">kV</span>
+                        </div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Load Factor</div>
+                        <div class="data-value">
+                            <span class="value-number" id="load-factor">87.4</span>
+                            <span class="value-unit">%</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="process-lines">
+                    <h3 class="section-title">Process Lines Status</h3>
+                    <div class="process-item">
+                        <div class="process-header">
+                            <span class="process-name">Generation Unit 1</span>
+                            <span class="status-indicator status-normal"></span>
+                        </div>
+                        <div class="process-data">
+                            <span class="process-metric">Output: <span id="gen1-output">450.2</span> MW</span>
+                            <span class="process-metric">Temp: <span id="gen1-temp">185.3</span>°C</span>
+                        </div>
+                    </div>
+                    <div class="process-item">
+                        <div class="process-header">
+                            <span class="process-name">Generation Unit 2</span>
+                            <span class="status-indicator status-normal"></span>
+                        </div>
+                        <div class="process-data">
+                            <span class="process-metric">Output: <span id="gen2-output">380.7</span> MW</span>
+                            <span class="process-metric">Temp: <span id="gen2-temp">192.1</span>°C</span>
+                        </div>
+                    </div>
+                    <div class="process-item">
+                        <div class="process-header">
+                            <span class="process-name">Transmission Line A</span>
+                            <span class="status-indicator status-warning"></span>
+                        </div>
+                        <div class="process-data">
+                            <span class="process-metric">Current: <span id="linea-current">1,245</span> A</span>
+                            <span class="process-metric">Load: <span id="linea-load">92.1</span>%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- GIS Map Panel -->
+        <section class="panel panel-map">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="map"></i>
+                    Geographic Overview
+                </h2>
+                <div class="zoom-controls">
+                    <button class="control-btn" onclick="zoomIn()">
+                        <i data-lucide="plus"></i>
+                    </button>
+                    <button class="control-btn" onclick="zoomOut()">
+                        <i data-lucide="minus"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="panel-content">
+                <div id="gis-map" class="map-container">
+                    <!-- GIS Map will be rendered here -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Alarms Panel -->
+        <section class="panel panel-alarms">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="alert-triangle"></i>
+                    Alarm Management
+                </h2>
+                <div class="alarm-count">
+                    <span class="fault-count">2</span>
+                    <span class="warning-count">5</span>
+                </div>
+            </div>
+            <div class="panel-content">
+                <div class="alarm-list" id="alarm-list">
+                    <!-- Alarms will be populated here -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Controls Panel -->
+        <section class="panel panel-controls-main">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="settings"></i>
+                    Control Operations
+                </h2>
+            </div>
+            <div class="panel-content">
+                <div class="control-groups">
+                    <div class="control-group">
+                        <h3 class="control-title">Power Generation</h3>
+                        <div class="control-buttons">
+                            <button class="control-btn primary" onclick="increaseOutput()">
+                                <i data-lucide="trending-up"></i>
+                                Increase Output
+                            </button>
+                            <button class="control-btn secondary" onclick="decreaseOutput()">
+                                <i data-lucide="trending-down"></i>
+                                Decrease Output
+                            </button>
+                            <button class="control-btn danger" onclick="emergencyShutdown()">
+                                <i data-lucide="power"></i>
+                                Emergency Stop
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="control-group">
+                        <h3 class="control-title">Transmission Controls</h3>
+                        <div class="control-buttons">
+                            <button class="control-btn" onclick="toggleLine('A')">
+                                <i data-lucide="shuffle"></i>
+                                Toggle Line A
+                            </button>
+                            <button class="control-btn" onclick="toggleLine('B')">
+                                <i data-lucide="shuffle"></i>
+                                Toggle Line B
+                            </button>
+                            <button class="control-btn" onclick="syncGrid()">
+                                <i data-lucide="refresh-cw"></i>
+                                Sync Grid
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="control-group">
+                        <h3 class="control-title">System Maintenance</h3>
+                        <div class="control-buttons">
+                            <button class="control-btn" onclick="startMaintenance()">
+                                <i data-lucide="tool"></i>
+                                Maintenance Mode
+                            </button>
+                            <button class="control-btn" onclick="resetAlarms()">
+                                <i data-lucide="check-circle"></i>
+                                Reset Alarms
+                            </button>
+                            <button class="control-btn" onclick="calibrateSensors()">
+                                <i data-lucide="activity"></i>
+                                Calibrate
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Historical Data Panel -->
+        <section class="panel panel-historical">
+            <div class="panel-header">
+                <h2 class="panel-title">
+                    <i data-lucide="bar-chart-3"></i>
+                    Historical Data
+                </h2>
+                <div class="time-selector">
+                    <select class="time-select" id="time-range" onchange="updateChart()">
+                        <option value="1h">Last Hour</option>
+                        <option value="6h">Last 6 Hours</option>
+                        <option value="24h" selected>Last 24 Hours</option>
+                        <option value="7d">Last 7 Days</option>
+                    </select>
+                </div>
+            </div>
+            <div class="panel-content">
+                <div class="chart-container">
+                    <canvas id="historical-chart"></canvas>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Alarm Modal -->
+    <div id="alarm-modal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Alarm Details</h3>
+                <button class="modal-close" onclick="closeModal()">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            <div class="modal-body" id="modal-body">
+                <!-- Alarm details will be populated here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <p>Initializing SCADA System...</p>
+            <button onclick="manualInit()" style="margin-top: 10px; padding: 5px 10px; background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer;">Force Initialize</button>
+            <button onclick="runTests()" style="margin-top: 10px; padding: 5px 10px; background: #28a745; color: white; border: none; border-radius: 3px; cursor: pointer; margin-left: 10px;">Run Tests</button>
+        </div>
+    </div>
+
+    <script>
+        // ULTRA-AGGRESSIVE INITIALIZATION
+        // Hide overlay after maximum 1 second
+        setTimeout(() => {
+            console.log('ULTRA-AGGRESSIVE: Forcing overlay hide');
+            const overlay = document.getElementById('loading-overlay');
+            if (overlay) {
+                overlay.style.display = 'none';
+            }
+            if (!window.scada) {
+                window.scada = new SimpleSCADA();
+            }
+        }, 1000);
+
+        function manualInit() {
+            console.log('Manual initialization triggered');
+            const overlay = document.getElementById('loading-overlay');
+            if (overlay) {
+                overlay.style.display = 'none';
+            }
+            if (!window.scada) {
+                console.log('Starting simple SCADA...');
+                window.scada = new SimpleSCADA();
+            }
+        }
+
+        function runTests() {
+            if (typeof SCADATester !== 'undefined') {
+                const tester = new SCADATester();
+                tester.runAllTests();
+            } else {
+                alert('Test system not available');
+            }
+        }
+    </script>
+    
+    <script src="simple-scada.js"></script>
+    <script src="scada-tester.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
